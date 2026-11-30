@@ -266,7 +266,7 @@ select option{color:#0f172a;background:#fff;-webkit-text-fill-color:#0f172a}
 <div><div class="flab">From</div><input type="date" id="a_from" onchange="anaCustom()"></div><div><div class="flab">To</div><input type="date" id="a_to" onchange="anaCustom()"></div></div>
 <div class="frow"><div style="flex:1;min-width:200px"><div class="flab">Party</div><input id="a_party" list="plist2" placeholder="All parties" oninput="drawAna()"></div>
 <div style="flex:1;min-width:200px"><div class="flab">Product</div><input id="a_prod" list="plist" placeholder="All products" oninput="drawAna()"></div>
-<div><div class="flab">Rank by</div><select id="a_sort" onchange="drawAna()"><option value="val">Value</option><option value="ctn">Cartons</option><option value="pcs">Pieces</option><option value="ord">Orders</option></select></div>
+<div style="flex:1;min-width:240px"><div class="flab">Leave out products</div><div style="display:flex;gap:8px"><input id="a_exin" list="plist" placeholder="Type product to exclude" onkeydown="if(event.key==='Enter'){event.preventDefault();aExAdd();}"><button class="btn" onclick="aExAdd()">+ Leave out</button></div><div class="pills" id="a_exc" style="margin-top:6px"></div></div><div style="flex:1;min-width:240px"><div class="flab">Leave out parties</div><div style="display:flex;gap:8px"><input id="a_pxin" list="plist2" placeholder="Type party to exclude" onkeydown="if(event.key==='Enter'){event.preventDefault();aPxAdd();}"><button class="btn" onclick="aPxAdd()">+ Leave out</button></div><div class="pills" id="a_pxc" style="margin-top:6px"></div></div><div><div class="flab">Rank by</div><select id="a_sort" onchange="drawAna()"><option value="val">Value</option><option value="ctn">Cartons</option><option value="pcs">Pieces</option><option value="ord">Orders</option></select></div>
 <label class="chk"><input type="checkbox" id="a_cmp" onchange="drawAna()"> Compare with previous period</label><button class="btn wr" onclick="frOpen()">Freight / origin</button><button class="btn" onclick="window.print()">Print</button></div></div>
 <div class="card kpi" id="a_kpi"></div>
 <div class="card"><h3>Monthly trend</h3><div class="cht" id="a_ch"></div><div class="lg"><span><s style="background:var(--pri)"></s>Purchase</span><span><s style="background:var(--ok)"></s>Payments made</span></div></div>
@@ -904,29 +904,45 @@ function anaRange(r){ anaR=r; const t=today();
   document.querySelectorAll('#ap .pill').forEach(x=>x.classList.toggle('on',x.dataset.r===r)); drawAna(); }
 function anaCustom(){ anaR='x'; document.querySelectorAll('#ap .pill').forEach(x=>x.classList.remove('on')); drawAna(); }
 document.querySelectorAll('#ap .pill').forEach(b=>b.onclick=()=>anaRange(b.dataset.r));
+
+// ---- Analytics: leave some products out
+let aEx=new Set(); try{ aEx=new Set(JSON.parse(localStorage.getItem('ana_ex')||'[]')); }catch(e){}
+const exKey=v=>String(v||'').trim().toUpperCase();
+function aExSave(){ try{ localStorage.setItem('ana_ex',JSON.stringify([...aEx])); }catch(e){} }
+function aExDraw(){ const c=$('#a_exc'); if(!c) return; c.innerHTML=[...aEx].map(n=>`<button class="pill on" data-n="${esc(n)}" onclick="aExDel(this.dataset.n)" title="Click to include again">${esc(n)} &times;</button>`).join('')+(aEx.has('BOX')?'':'<button class="pill" onclick="aExAdd(\'BOX\')" title="Leave out transport (BOX) lines">+ BOX</button>'); }
+function aExAdd(n){ const v=exKey(n||$('#a_exin').value); if(!v) return;
+  const known=D.mail.some(r=>exKey(r.product)===v)||D.products.some(p=>exKey(p.name)===v); if(!known) return say('Product not found: '+v,true);
+  aEx.add(v); aExSave(); $('#a_exin').value=''; aExDraw(); drawAna(); }
+function aExDel(n){ aEx.delete(exKey(n)); aExSave(); aExDraw(); drawAna(); }
+
+let aPx=new Set(); try{ aPx=new Set(JSON.parse(localStorage.getItem('ana_px')||'[]')); }catch(e){}
+function aPxSave(){ try{ localStorage.setItem('ana_px',JSON.stringify([...aPx])); }catch(e){} }
+function aPxDraw(){ const c=$('#a_pxc'); if(!c) return; c.innerHTML=[...aPx].map(n=>`<button class="pill on" data-n="${esc(n)}" onclick="aPxDel(this.dataset.n)" title="Click to include again">${esc(n)} &times;</button>`).join(''); }
+function aPxAdd(){ const n=pname($('#a_pxin').value); if(!n) return say('Select a valid party from the list',true); aPx.add(n); aPxSave(); $('#a_pxin').value=''; drawAna(); }
+function aPxDel(n){ aPx.delete(n); aPxSave(); drawAna(); }
 function aggregate(a,b,pn,pr){
   const R={val:0,fr:0,ctn:0,pcs:0,ord:0,cash:0,bank:0,days:new Set(),prod:{},party:{},month:{}}, FM=freightMap();
   const inR=d=>{ d=String(d).slice(0,10); return d&&(!a||d>=a)&&(!b||d<=b); };
   const PA=n=>R.party[n]=R.party[n]||{n,ord:0,ctn:0,pcs:0,val:0,pay:0,fr:0}, MO=m=>R.month[m]=R.month[m]||{p:0,r:0};
   D.mail.filter(live).forEach(r=>{
-    if(!inR(r.date)||(pn&&r.party!==pn)||(pr&&String(r.product).toUpperCase()!==pr)) return;
+    if(!inR(r.date)||(pn&&r.party!==pn)||(pr&&String(r.product).toUpperCase()!==pr)||aEx.has(exKey(r.product))||aPx.has(r.party)) return;
     const q=num(r.cartons)*num(r.pcs), v=q*num(r.price)*mult, k=String(r.product).toUpperCase(), fr=FM.get(r.id)||0;
     R.val+=v; R.fr+=fr; R.ctn+=num(r.cartons); R.pcs+=q; R.ord++; R.days.add(String(r.date).slice(0,10));
     const P=R.prod[k]=R.prod[k]||{n:r.product,ord:0,ctn:0,pcs:0,val:0,fr:0}; P.ord++; P.ctn+=num(r.cartons); P.pcs+=q; P.val+=v; P.fr+=fr;
     const Q=PA(r.party); Q.ord++; Q.ctn+=num(r.cartons); Q.pcs+=q; Q.val+=v; Q.fr+=fr; MO(String(r.date).slice(0,7)).p+=v; });
   if(!pr) D.pay.filter(live).forEach(r=>{
-    if(!inR(r.date)||(pn&&r.party!==pn)) return; const a=num(r.amount);
+    if(!inR(r.date)||(pn&&r.party!==pn)||aPx.has(r.party)) return; const a=num(r.amount);
     if(String(r.mode).toUpperCase()==='BANK') R.bank+=a; else R.cash+=a; PA(r.party).pay+=a; MO(String(r.date).slice(0,7)).r+=a; });
   return R;
 }
-function drawAna(){
+function drawAna(){ aExDraw(); aPxDraw();
   const f=$('#a_from').value,t=$('#a_to').value,pn=pname($('#a_party').value)||'',pr=$('#a_prod').value.trim().toUpperCase();
   const A=aggregate(f,t,pn,pr), sk=$('#a_sort').value;
   let B=null; if($('#a_cmp').checked&&f&&t){ const len=Math.round((new Date(t)-new Date(f))/864e5)+1; B=aggregate(addDays(f,-len),addDays(f,-1),pn,pr); }
   const pay=A.cash+A.bank, nd=A.days.size;
   const dl=(a,b)=>!B?'':(b?`<i class="${a>=b?'up':'dn'}">${a>=b?'▲':'▼'} ${Math.abs((a-b)/b*100).toFixed(1)}% vs ${Number.isInteger(b)?b.toLocaleString('en-IN'):fmt(b)}</i>`:'<i>no previous data</i>');
   const K=(l,v,x)=>`<div><small>${l}</small><b>${v}</b>${x||''}</div>`;
-  $('#a_kpi').innerHTML=K('Purchase value','₹ '+fmt(A.val),dl(A.val,B&&B.val))+K('Orders',A.ord,dl(A.ord,B&&B.ord))+K('Cartons',fmt(A.ctn).replace('.00',''),dl(A.ctn,B&&B.ctn))+K('Pieces',Math.round(A.pcs).toLocaleString('en-IN'),dl(A.pcs,B&&B.pcs))
+  $('#a_exc').title=aEx.size?'Payments are not product-wise, so they stay the same':''; $('#a_kpi').innerHTML=K('Purchase value','₹ '+fmt(A.val),dl(A.val,B&&B.val))+K('Orders',A.ord,dl(A.ord,B&&B.ord))+K('Cartons',fmt(A.ctn).replace('.00',''),dl(A.ctn,B&&B.ctn))+K('Pieces',Math.round(A.pcs).toLocaleString('en-IN'),dl(A.pcs,B&&B.pcs))
    +K('Avg order value','₹ '+fmt(A.ord?A.val/A.ord:0))+K('Avg price / piece','₹ '+fmt(A.pcs?A.val/A.pcs:0))+(A.fr?K('Freight (not in party hisab)','₹ '+fmt(A.fr),dl(A.fr,B&&B.fr)+'<i>Cost / piece with freight: ₹ '+fmt(A.pcs?(A.val+A.fr)/A.pcs:0)+'</i>'):'')+K('Avg per active day','₹ '+fmt(nd?A.val/nd:0),'<i>'+nd+' active days</i>')
    +(pr?'':K('Payments made','₹ '+fmt(pay),dl(pay,B&&(B.cash+B.bank))+'<i>Cash '+fmt(A.cash)+' ('+(pay?Math.round(A.cash/pay*100):0)+'%) · Bank '+fmt(A.bank)+'</i>'));
   const ms=Object.keys(A.month).sort().slice(-24), mx=Math.max(1,...ms.map(m=>Math.max(A.month[m].p,A.month[m].r)));
